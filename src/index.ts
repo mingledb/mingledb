@@ -6,6 +6,7 @@ import crypto from "crypto";
 
 const HEADER = Buffer.from("MINGLEDBv1");
 const MINGLEDB_EXTENSIONS = ".mgdb";
+const global_salt = "mingledb-security-salt-v1-must-change";
 
 interface SchemaRule {
   type?: string;
@@ -78,11 +79,17 @@ class MingleDB {
   private schemas: Record<string, SchemaDefinition>;
   private authenticatedUsers: Set<string>;
   private rwLock: RWLock;
+  // Security enhancements
+  private sessions: Map<string, number> = new Map();  // username -> last login timestamp (ms since epoch)
+  private failedAttempts: Map<string, number> = new Map();  // username -> last failed attempt timestamp (ms since epoch)
+  private lockoutDuration = 5 * 60 * 1000;  // 5 minutes in ms
+  private minPasswordLength = 6;
 
   constructor(dbDir = ".mgdb") {
     this.dbDir = dbDir;
     this.schemas = {};
-    this.authenticatedUsers = new Set();
+    // authenticatedUsers kept for backward compatibility; primary session tracking uses this.sessions Map
+this.authenticatedUsers = new Set();
     this.rwLock = new RWLock();
     if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir);
   }
@@ -97,6 +104,7 @@ class MingleDB {
     }
     this.schemas = {};
     this.authenticatedUsers.clear();
+    this.sessions.clear();
   }
 
   defineSchema(collection: string, schemaDefinition: SchemaDefinition): void {
@@ -105,6 +113,9 @@ class MingleDB {
 
   registerUser(username: string, password: string): void {
     this._initCollectionFile("_auth");
+    if (password.length < this.minPasswordLength) {
+      throw new Error(`Password must be at least ${this.minPasswordLength} characters.`);
+    }
     const users = this.findAll("_auth");
     const exists = users.find((u) => u.username === username);
     if (exists) throw new Error("Username already exists.");
@@ -114,24 +125,49 @@ class MingleDB {
   }
 
   login(username: string, password: string): boolean {
+    // Check lockout
+    if (this.failedAttempts.has(username)) {
+      const lastFailed = this.failedAttempts.get(username)!;
+      if (Date.now() - lastFailed < this.lockoutDuration) {
+        throw new Error("Too many failed attempts; try again later.");
+      }
+      // Lockout expired, reset counter
+      this.failedAttempts.delete(username);
+    }
+
     const user = this.findOne("_auth", { username });
     if (!user || user.password !== this._hashPassword(password)) {
+      // Record failed attempt
+      this.failedAttempts.set(username, Date.now());
       throw new Error("Authentication failed.");
     }
-    this.authenticatedUsers.add(username);
+    // Successful login: reset failed attempts, update session timestamp
+    this.failedAttempts.delete(username);
+    this.sessions.set(username, Date.now());
     return true;
   }
 
   isAuthenticated(username: string): boolean {
-    return this.authenticatedUsers.has(username);
+    // Check session expiration (10 minutes from last login)
+    const lastLogin = this.sessions.get(username);
+    if (!lastLogin) return false;
+    if (Date.now() - lastLogin > 10 * 60 * 1000) {
+      // Session expired
+      this.sessions.delete(username);
+      return false;
+    }
+    return true;
   }
 
   logout(username: string): void {
-    this.authenticatedUsers.delete(username);
+    this.sessions.delete(username);
+    this.failedAttempts.delete(username);
   }
 
   private _hashPassword(password: string): string {
-    return crypto.createHash("sha256").update(password).digest("hex");
+    // Salted SHA256 for improved security
+    const salted = global_salt + password;
+    return crypto.createHash("sha256").update(salted).digest("hex");
   }
 
   private _getFilePath(collection: string): string {
