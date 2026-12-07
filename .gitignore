@@ -5,4 +5,5 @@ dist/
 .secrets
 !.secrets.example
 
-tmp/
+tmp/test_mgdb/
+test_mgdb/
