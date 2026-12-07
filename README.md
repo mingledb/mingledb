@@ -34,6 +34,16 @@ npm install mingledb
 | CRUD Operations      | Simple create, read, update, and delete support                      |
 | Minimal Dependencies | Runs anywhere Node.js is supported                                   |
 
+## When to use MingleDB
+
+Choose MingleDB when:
+- You need a lightweight, embedded database with no server required
+- You work with flexible/document-style data rather than strict relational tables
+- You need cross-language compatibility (create data in Node, read in Python or Go)
+- You need built-in authentication for single-user or offline scenarios
+- You want simple CRUD operations with MongoDB-style query operators
+- You need offline-first capabilities where data localness is critical
+
 ---
 
 ## Example Usage
